@@ -1,0 +1,45 @@
+name: ig-stomatolog
+# Разовая публикация рилса «Как стоматологи придумывают цены» в @mempomnish: 25.12.2026 в 10:00 по Москве (07:00 UTC).
+# После успешной публикации удаляет ролик и сам этот файл из репозитория.
+on:
+  schedule:
+    - cron: '0 7 25 12 *'
+  workflow_dispatch:
+concurrency:
+  group: ig-stomatolog
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: only on 2026-12-25 (or by hand)
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(date -u +%Y-%m-%d)" = "2026-12-25" ]; then echo go=1 >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == '1'
+        with:
+          sparse-checkout: |
+            scheduled
+            .github
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.go == '1'
+        with:
+          node-version: 20
+      - name: publish
+        if: steps.gate.outputs.go == '1'
+        env:
+          FB_PAGE_TOKEN: ${{ secrets.MEMP_FB_PAGE_TOKEN }}
+          IG_USER_ID: ${{ secrets.MEMP_IG_USER_ID }}
+        run: |
+          node scheduled/ig-url.mjs "https://raw.githubusercontent.com/${{ github.repository }}/main/scheduled/stomatolog.mp4" scheduled/stomatolog.txt | tee out.txt
+          grep -q "published:" out.txt
+      - name: clean up
+        if: steps.gate.outputs.go == '1' && success()
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git rm -q scheduled/stomatolog.mp4 scheduled/stomatolog.txt .github/workflows/ig-stomatolog.yml
+          git commit -qm "stomatolog reel published: cleanup" && git push
