@@ -1,0 +1,56 @@
+name: ig-queue
+# Очередь рилсов в @mempomnish, по одному в день в 10:00 по Москве (07:00 UTC):
+#   26.12 — zabor, 27.12 — bazuka, 28.12 — armyane.
+# После публикации удаляет ролик и подпись; в последний день удаляет и этот файл.
+on:
+  schedule:
+    - cron: '0 7 26-28 12 *'
+concurrency:
+  group: ig-queue
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: which reel today
+        id: gate
+        run: |
+          case "$(date -u +%Y-%m-%d)" in
+            2026-12-26) echo name=zabor >> "$GITHUB_OUTPUT";;
+            2026-12-27) echo name=bazuka >> "$GITHUB_OUTPUT";;
+            2026-12-28) echo name=armyane >> "$GITHUB_OUTPUT";;
+          esac
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.name != ''
+        with:
+          sparse-checkout: |
+            scheduled
+            .github
+      - name: still queued?
+        id: have
+        if: steps.gate.outputs.name != ''
+        run: if [ -f "scheduled/${{ steps.gate.outputs.name }}.mp4" ]; then echo go=1 >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.have.outputs.go == '1'
+        with:
+          node-version: 20
+      - name: publish
+        if: steps.have.outputs.go == '1'
+        env:
+          FB_PAGE_TOKEN: ${{ secrets.MEMP_FB_PAGE_TOKEN }}
+          IG_USER_ID: ${{ secrets.MEMP_IG_USER_ID }}
+        run: |
+          N=${{ steps.gate.outputs.name }}
+          node scheduled/ig-url.mjs "https://raw.githubusercontent.com/${{ github.repository }}/main/scheduled/$N.mp4" scheduled/$N.txt | tee out.txt
+          grep -q "published:" out.txt
+      - name: clean up
+        if: steps.have.outputs.go == '1' && success()
+        run: |
+          N=${{ steps.gate.outputs.name }}
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git rm -q scheduled/$N.mp4 scheduled/$N.txt
+          if [ "$N" = "armyane" ]; then git rm -q .github/workflows/ig-queue.yml; fi
+          git commit -qm "$N reel published: cleanup" && git push
